@@ -263,6 +263,8 @@ body.modal-open{overflow:hidden;}
 .scroll-list::-webkit-scrollbar-track{background:transparent;}
 .scroll-list::-webkit-scrollbar-thumb{background:var(--green-200);border-radius:10px;}
 .scroll-list::-webkit-scrollbar-thumb:hover{background:var(--green-500);}
+.link-btn{background:none;border:none;padding:0;color:var(--green-700);text-decoration:underline;font:inherit;font-weight:600;cursor:pointer;text-align:left;white-space:nowrap;}
+.link-btn:active{color:var(--green-900);}
 .scroll-table-wrap{max-height:320px;overflow-y:auto;-webkit-overflow-scrolling:touch;}
 .scroll-table-wrap::-webkit-scrollbar{width:6px;}
 .scroll-table-wrap::-webkit-scrollbar-track{background:transparent;}
@@ -413,6 +415,16 @@ body.modal-open{overflow:hidden;}
       </div>
     </div>
     <button class="btn btn-outline btn-block" id="btnDownloadLowStockCsv" style="margin-top:8px;" title="Download current low stock items as a CSV file">⬇ Download Low Stock Report (CSV)</button>
+    <div class="section-title" id="pendingPaymentsTitle">Pending Payments</div>
+    <div class="card" style="padding:0;">
+      <div class="scroll-table-wrap" style="overflow-x:auto;padding:14px;">
+        <table class="report-table">
+          <thead><tr><th>Bill Date</th><th>Items</th><th>Pending</th><th></th></tr></thead>
+          <tbody id="pendingPaymentsTableBody"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+        </table>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:0 14px 14px;font-weight:700;"><span>Total Pending</span><span class="mono" id="pendingPaymentsTotal">&#8377;0.00</span></div>
+    </div>
     <div class="section-title">Bills in this period</div>
     <div class="card" style="padding:0;">
       <div class="scroll-table-wrap" style="overflow-x:auto;padding:14px;">
@@ -684,6 +696,7 @@ body.modal-open{overflow:hidden;}
 <div class="modal-overlay" id="modal-settle">
   <div class="modal-box">
     <div class="modal-head"><h3>Settle Payment</h3><button class="modal-close" data-modal="modal-settle" title="Close">✕</button></div>
+    <p class="muted small center" id="settleBillInfo" style="margin:0 0 10px;"></p>
     <div class="pay-total">
       Pending Balance<br><span class="amt" id="settlePendingAmt">₹0.00</span>
     </div>
@@ -908,6 +921,7 @@ function initListeners(){
   }, err => { console.error(err); toast('Sync error — check Firestore rules'); });
   loadInwardEntriesForDay();
   startTodaySalesListener();
+  startPendingPaymentsListener();
 }
 
 /* ================= IMAGE HANDLING ================= */
@@ -1507,6 +1521,62 @@ function urlToDataURL(url){
   }));
 }
 function pdfMoney(n){ return 'Rs. ' + (Number(n)||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+
+/* ===== PDF text in non-Latin scripts (e.g. Tamil) =====
+   jsPDF's built-in fonts cannot draw Tamil, and jsPDF does not shape complex scripts.
+   The browser can shape Tamil correctly, so such text is drawn on a canvas and placed
+   in the PDF as an image. Plain English text is still written as normal PDF text. */
+const PDF_PX_PER_MM = 12;
+function needsImageText(s){ return /[^\u0000-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022]/.test(String(s || '')); }
+async function ensurePdfFonts(sample){
+  try{
+    if(document.fonts && document.fonts.load){
+      await Promise.all([
+        document.fonts.load('400 40px "Noto Sans Tamil"', sample),
+        document.fonts.load('700 40px "Noto Sans Tamil"', sample)
+      ]);
+    }
+  } catch(e){ console.warn('Font preload failed', e); }
+}
+function textToPdfImage(text, fontPt, maxWidthMm, lineMm, opts = {}){
+  const px = fontPt * 0.3528 * PDF_PX_PER_MM;
+  const linePx = lineMm * PDF_PX_PER_MM;
+  const font = `${opts.bold ? '700 ' : '400 '}${px}px "Noto Sans Tamil", Arial, Helvetica, sans-serif`;
+  const probe = document.createElement('canvas').getContext('2d');
+  probe.font = font;
+  const maxPx = maxWidthMm * PDF_PX_PER_MM;
+  const lines = [];
+  String(text).split('\n').forEach(par => {
+    let cur = '';
+    par.split(' ').forEach(word => {
+      const trial = cur ? cur + ' ' + word : word;
+      if(cur && probe.measureText(trial).width > maxPx){ lines.push(cur); cur = word; }
+      else cur = trial;
+    });
+    lines.push(cur);
+  });
+  const widest = Math.max(...lines.map(l => probe.measureText(l).width));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(widest) + 6;
+  canvas.height = Math.ceil(linePx * lines.length);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.font = font; ctx.fillStyle = opts.color || '#000'; ctx.textBaseline = 'middle';
+  lines.forEach((l, i) => ctx.fillText(l, 2, linePx * i + linePx / 2));
+  return { dataUrl: canvas.toDataURL('image/png'), wMm: canvas.width / PDF_PX_PER_MM, hMm: canvas.height / PDF_PX_PER_MM, lineCount: lines.length };
+}
+/* Draws text with its first baseline at y (like doc.text). Returns the height used, in mm. */
+function pdfDrawText(doc, text, x, y, fontPt, maxWidthMm, lineMm, opts = {}){
+  if(!needsImageText(text)){
+    const lines = doc.splitTextToSize(String(text), maxWidthMm);
+    doc.text(lines, x, y);
+    return lines.length * lineMm;
+  }
+  const img = textToPdfImage(text, fontPt, maxWidthMm, lineMm, opts);
+  const baselineOffset = lineMm / 2 + fontPt * 0.3528 * 0.35;
+  doc.addImage(img.dataUrl, 'PNG', x, y - baselineOffset, img.wMm, img.hMm);
+  return img.lineCount * lineMm;
+}
 async function generateInvoicePdf(sale, invoiceNo, customer){
   if(!window.jspdf){ throw new Error('PDF library failed to load. Check your internet and try again.'); }
   const { jsPDF } = window.jspdf;
@@ -1514,6 +1584,9 @@ async function generateInvoicePdf(sale, invoiceNo, customer){
   const address = shopProfile.address || DEFAULT_ADDRESS;
   const phone = shopProfile.phone || DEFAULT_PHONE;
   const email = shopProfile.email || DEFAULT_EMAIL;
+
+  const sampleText = [address, customer.name, customer.address, ...(sale.items || []).map(i => i.name)].join(' ');
+  if(needsImageText(sampleText)) await ensurePdfFonts(sampleText);
 
   let textX = 15, y = 18;
   try{
@@ -1525,9 +1598,7 @@ async function generateInvoicePdf(sale, invoiceNo, customer){
   doc.text('Matrix Stationery & Xerox', textX, y);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
   y += 6;
-  const addrLines = doc.splitTextToSize(address, 150);
-  doc.text(addrLines, textX, y);
-  y += addrLines.length * 4.2;
+  y += pdfDrawText(doc, address, textX, y, 9, 150, 4.2);
   doc.text(`Cell: ${phone}   Email: ${email}`, textX, y);
 
   y = Math.max(y + 10, 42);
@@ -1542,9 +1613,9 @@ async function generateInvoicePdf(sale, invoiceNo, customer){
 
   doc.setFont('helvetica', 'bold'); doc.text('Bill To:', 15, y); y += 5;
   doc.setFont('helvetica', 'normal');
-  if(customer.name){ doc.text(customer.name, 15, y); y += 5; }
+  if(customer.name){ y += pdfDrawText(doc, customer.name, 15, y, 10, 100, 5); }
   if(customer.phone){ doc.text('Ph: ' + customer.phone, 15, y); y += 5; }
-  if(customer.address){ const cl = doc.splitTextToSize(customer.address, 100); doc.text(cl, 15, y); y += cl.length * 4.5; }
+  if(customer.address){ y += pdfDrawText(doc, customer.address, 15, y, 10, 100, 4.5); }
   if(!customer.name && !customer.phone && !customer.address){ doc.text('Walk-in Customer', 15, y); y += 5; }
 
   y += 5;
@@ -1556,17 +1627,16 @@ async function generateInvoicePdf(sale, invoiceNo, customer){
   doc.text('Amount', 172, y + 5.5);
   y += 8;
   doc.setTextColor(0); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-  (sale.items || []).forEach(it => {
+  for(const it of (sale.items || [])){
     if(y > 270){ doc.addPage(); y = 20; }
-    const nameLines = doc.splitTextToSize(String(it.name), 95);
-    doc.text(nameLines, 18, y + 5.5);
+    const nameH = pdfDrawText(doc, String(it.name), 18, y + 5.5, 9.5, 95, 4.5);
     doc.text(String(it.qty), 122, y + 5.5);
     doc.text(pdfMoney(it.mrpRate), 145, y + 5.5);
     doc.text(pdfMoney(it.mrpRate * it.qty), 172, y + 5.5);
-    const rowH = Math.max(8, nameLines.length * 4.5 + 2);
+    const rowH = Math.max(8, nameH + 2);
     doc.setDrawColor(220); doc.line(15, y + rowH, 195, y + rowH);
     y += rowH;
-  });
+  }
   y += 4;
   if(sale.discountAmt > 0 || Math.abs(sale.roundOff||0) >= 0.005){
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
@@ -1947,14 +2017,48 @@ function renderPieChart(data){
   }).join('');
   return `${svg}<div style="width:100%;">${legend}</div>`;
 }
+let pendingSalesById = {};
+function formatBillDate(dateKey){
+  if(!dateKey) return '—';
+  const [y, m, d] = dateKey.split('-');
+  const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(m, 10) - 1];
+  return `${d} ${mon} ${y}`;
+}
+function getSaleById(id){ return reportSalesById[id] || pendingSalesById[id]; }
+function startPendingPaymentsListener(){
+  db.collection('sales').where('paymentStatus','==','partial').onSnapshot(snap=>{
+    pendingSalesById = {};
+    const list = [];
+    snap.forEach(doc=>{ const d = doc.data(); pendingSalesById[doc.id] = d; list.push({ id: doc.id, d }); });
+    list.sort((a,b)=>{
+      const ka = a.d.dateKey || '', kb = b.d.dateKey || '';
+      return ka < kb ? -1 : ka > kb ? 1 : ((a.d.createdAt?.seconds||0) - (b.d.createdAt?.seconds||0));
+    });
+    const totalPending = list.reduce((s,x)=>s+(x.d.pendingAmount||0), 0);
+    $('pendingPaymentsTableBody').innerHTML = list.length ? list.map(({id, d})=>{
+      const its = d.items || [];
+      const first = its[0] ? escapeHtml(its[0].name) : '—';
+      const more = its.length > 1 ? ` <span class="muted small">+${its.length-1} more</span>` : '';
+      return `<tr>
+        <td><button type="button" class="link-btn" onclick="openSettleModal('${id}')" title="Open the payment screen for this bill">${formatBillDate(d.dateKey)}</button></td>
+        <td>${first}${more}</td>
+        <td class="mono" style="color:var(--danger);font-weight:600;white-space:nowrap;">${formatMoney(d.pendingAmount||0)}</td>
+        <td><button type="button" class="link-btn" onclick="openSettleModal('${id}')" title="Open the payment screen for this bill">Pay &rsaquo;</button></td>
+      </tr>`;
+    }).join('') : `<tr><td colspan="4" class="muted">No pending payments.</td></tr>`;
+    $('pendingPaymentsTotal').textContent = formatMoney(totalPending);
+    $('pendingPaymentsTitle').textContent = list.length ? `Pending Payments (${list.length})` : 'Pending Payments';
+  }, err => console.error(err));
+}
 let settleTargetId = null;
 let settleMode = 'Cash';
 function openSettleModal(saleId){
-  const d = reportSalesById[saleId];
+  const d = getSaleById(saleId);
   if(!d){ toast('Bill data not found'); return; }
   settleTargetId = saleId;
   settleMode = 'Cash';
   $('settleModeCash').classList.add('active'); $('settleModeOnline').classList.remove('active');
+  $('settleBillInfo').textContent = `Bill dated ${formatBillDate(d.dateKey)} · Total ${formatMoney(d.total||0)} · Paid ${formatMoney(d.paidAmount||0)}${d.paymentMode ? ' via ' + d.paymentMode : ''}`;
   $('settlePendingAmt').textContent = formatMoney(d.pendingAmount||0);
   openModal('modal-settle');
 }
@@ -1967,7 +2071,7 @@ $('btnConfirmSettle').onclick = async () => {
     await withTimeout(db.collection('sales').doc(settleTargetId).update({
       paymentStatus: 'paid',
       pendingAmount: 0,
-      paidAmount: reportSalesById[settleTargetId]?.total || 0,
+      paidAmount: getSaleById(settleTargetId)?.total || 0,
       settledMode: settleMode,
       settledAt: firebase.firestore.FieldValue.serverTimestamp()
     }), 15000, 'Settle payment');
