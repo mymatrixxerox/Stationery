@@ -697,6 +697,9 @@ body.modal-open{overflow:hidden;}
   <div class="modal-box">
     <div class="modal-head"><h3>Settle Payment</h3><button class="modal-close" data-modal="modal-settle" title="Close">✕</button></div>
     <p class="muted small center" id="settleBillInfo" style="margin:0 0 10px;"></p>
+    <div class="card" style="padding:6px 12px;margin-bottom:12px;box-shadow:none;border:1px solid var(--green-200);">
+      <div id="settleItemsList" class="scroll-list" style="max-height:170px;"></div>
+    </div>
     <div class="pay-total">
       Pending Balance<br><span class="amt" id="settlePendingAmt">₹0.00</span>
     </div>
@@ -2059,6 +2062,18 @@ function openSettleModal(saleId){
   settleMode = 'Cash';
   $('settleModeCash').classList.add('active'); $('settleModeOnline').classList.remove('active');
   $('settleBillInfo').textContent = `Bill dated ${formatBillDate(d.dateKey)} · Total ${formatMoney(d.total||0)} · Paid ${formatMoney(d.paidAmount||0)}${d.paymentMode ? ' via ' + d.paymentMode : ''}`;
+  const itemRows = (d.items || []).map(i => `
+    <div class="lowstock-row" style="gap:10px;">
+      <span style="flex:1;min-width:0;">${escapeHtml(i.name)}</span>
+      <span class="mono muted small" style="white-space:nowrap;">&times; ${i.qty}</span>
+      <span class="mono" style="white-space:nowrap;min-width:72px;text-align:right;">${formatMoney(i.mrpRate*i.qty)}</span>
+    </div>`).join('');
+  const extraRows = [];
+  if((d.discountAmt||0) > 0) extraRows.push(['Discount', '-' + formatMoney(d.discountAmt)]);
+  if(Math.abs(d.roundOff||0) >= 0.005) extraRows.push(['Round Off', (d.roundOff>=0?'+':'') + formatMoney(d.roundOff)]);
+  const extraHtml = extraRows.map(([l,v]) => `
+    <div class="lowstock-row muted small"><span style="flex:1;">${l}</span><span class="mono">${v}</span></div>`).join('');
+  $('settleItemsList').innerHTML = (itemRows + extraHtml) || '<p class="muted small center">No item details.</p>';
   $('settlePendingAmt').textContent = formatMoney(d.pendingAmount||0);
   openModal('modal-settle');
 }
