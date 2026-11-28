@@ -1,4 +1,4 @@
-# Matrix Stationery & Xerox — Billing App
+# Matrix Stationery & Xerox - Billing App
 
 A free, mobile-friendly billing and inventory app for the shop. It is one web app (`index.html`),
 hosted on GitHub Pages and synced live across phones and computers with Firebase (free Spark plan).
