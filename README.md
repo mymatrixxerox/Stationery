@@ -1,4 +1,4 @@
-# Matrix Stationery & Xerox - Billing App
+# Matrix Stationery & Xerox — Billing App
 
 A free, mobile-friendly billing and inventory app for the shop. It is one web app (`index.html`),
 hosted on GitHub Pages and synced live across phones and computers with Firebase (free Spark plan).
@@ -13,7 +13,7 @@ hosted on GitHub Pages and synced live across phones and computers with Firebase
 | Screen | What you can do |
 |---|---|
 | **Dashboard** | Items sold today, revenue today, low-stock list, quick buttons for *Start Billing* and *Add Item* (Admin). Updates live when any device makes a sale. |
-| **Items** (Admin) | Add, edit and delete items with a photo (camera or gallery), Stock Rate, MRP, category, sub-category and stock quantity. Duplicate item names are blocked. Changing a Stock Rate or MRP is logged for the Price Change Report. |
+| **Items** (Admin) | Add, edit and delete items with a photo (camera or gallery), Stock Rate, MRP, category, sub-category and stock quantity. Duplicate item names are blocked. Changing a Stock Rate or MRP is logged for the Price Change Report. Use **Mark as Inactive** (reason required) for items you no longer sell, and **Reactivate** to bring them back; the **Active / Inactive** buttons above the list switch between the two. |
 | **Inward** (Admin) | Add received stock to an existing item (today's date is filled in). Entries are listed day by day with a date picker. Deleting an entry needs a reason; it also takes that quantity back out of stock. |
 | **Bill** | Pick items, type the quantity directly or use + / −, choose a **Bill Date** (defaults to today, no future dates), add an **Other Transaction** (free-text description + amount, no stock), apply a **Discount** (₹ or %), total is rounded to the nearest rupee. |
 | **Pay Now** | **Cash**, **Online** (shows your QR, then confirm), or **Partial Pay** (enter what is paid now and how; the balance stays pending). Then *Generate Invoice* or *Start New Bill*. |
@@ -38,6 +38,7 @@ The app opens on a login screen. Choose **Admin** (password only) or **User** (l
 | Default login | password `1234` | name `user`, password `1234` |
 | Dashboard, Bill, Reports | Yes | Yes |
 | Items, Inward, Settings | Yes | No |
+| Mark an item inactive / reactivate it | Yes | No |
 | Cost, Profit, Stock Rate (screen and CSV) | Yes | Hidden |
 | Delete bills / Other Transactions | Yes | No |
 | Price Change, Payment-wise, Inward Stock reports | Yes | No |
@@ -139,6 +140,7 @@ CSV files open correctly in Excel, including Tamil text. Download them again if 
 - **Dates use UTC.** Between 12:00 AM and about 5:30 AM India time, the app's "today" is still the previous day, so bills made in those hours get yesterday's date. Normal shop hours are not affected.
 - **Invoice heading:** the PDF always prints "Matrix Stationery & Xerox" as the shop name. Changing *Shop Name* in Settings changes the top bar and browser tab title, not the PDF heading. The address, phone, email and logo on the PDF do follow Settings.
 - **Login is a convenience lock, not strong security.** The passwords are stored in your Firebase database and checked in the browser, and anyone who can open the app is signed in to Firebase. This is fine for trusted staff on a shop tool, but do not rely on it to keep data from a determined person.
+- **Inactive items** cannot be billed or restocked and are left out of low-stock alerts. Their stock count, past bills and reports stay as they were. The reason is shown on the item (Items → Inactive). An inactive item's name still counts as taken, so it can't be added again; reactivate it instead.
 - **No GST** is applied; the MRP is the selling price. Currency is ₹.
 - The app needs an internet connection to save and sync. Closing or going back asks "leave this page?" (the wording is set by the browser); choose Cancel to stay.
 - Tamil text on an invoice is drawn as a picture, so it cannot be selected or copied from the PDF. The phone needs internet when generating it, to fetch the Tamil font.

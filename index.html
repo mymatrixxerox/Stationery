@@ -263,6 +263,8 @@ body.modal-open{overflow:hidden;}
 .scroll-list::-webkit-scrollbar-track{background:transparent;}
 .scroll-list::-webkit-scrollbar-thumb{background:var(--green-200);border-radius:10px;}
 .scroll-list::-webkit-scrollbar-thumb:hover{background:var(--green-500);}
+.item-inactive{opacity:.78;}
+.item-inactive .item-thumb{filter:grayscale(1);}
 .link-btn{background:none;border:none;padding:0;color:var(--green-700);text-decoration:underline;font:inherit;font-weight:600;cursor:pointer;text-align:left;white-space:nowrap;}
 .link-btn:active{color:var(--green-900);}
 .scroll-table-wrap{max-height:320px;overflow-y:auto;-webkit-overflow-scrolling:touch;}
@@ -340,6 +342,10 @@ body.modal-open{overflow:hidden;}
 
   <!-- ITEMS -->
   <div class="view" id="view-items">
+    <div class="chip-row" style="margin-bottom:10px;">
+      <button class="chip active" id="itemFilterActive" type="button" title="Items that can be billed">Active</button>
+      <button class="chip" id="itemFilterInactive" type="button" title="Items marked inactive, with the reason">Inactive</button>
+    </div>
     <div class="searchbar">🔎 <input id="itemSearchInput" placeholder="Search items or category…"></div>
     <div class="items-grid scroll-list" id="itemsGrid" style="max-height:calc(100vh - 230px);"></div>
   </div>
@@ -572,6 +578,7 @@ body.modal-open{overflow:hidden;}
   <div class="modal-box">
     <div class="modal-head"><h3 id="itemModalTitle">Add Item</h3><button class="modal-close" data-modal="modal-item" title="Close">✕</button></div>
     <form id="itemForm">
+      <div id="itemInactiveNote" class="hidden small" style="color:var(--danger);font-weight:600;margin-bottom:10px;"></div>
       <div class="field">
         <label>Product Image</label>
         <div class="img-preview" id="itemImagePreview"></div>
@@ -599,6 +606,7 @@ body.modal-open{overflow:hidden;}
       </div>
       <div class="field"><label>Stock Quantity *</label><input type="number" id="itemStockQty" min="0" step="1" required></div>
       <button type="submit" class="btn btn-primary btn-block" id="btnSaveItem" title="Save this item">Save Item</button>
+      <button type="button" class="btn btn-outline btn-block hidden" id="btnToggleItemActive" style="margin-top:8px;" title="Mark this item inactive, or make it active again">Mark as Inactive</button>
       <button type="button" class="btn btn-danger btn-block hidden" id="btnDeleteItem" style="margin-top:8px;" title="Permanently delete this item">Delete Item</button>
     </form>
   </div>
@@ -621,6 +629,17 @@ body.modal-open{overflow:hidden;}
     </div>
     <div class="field"><label>Quantity to Add *</label><input type="number" id="inwardQty" min="1" step="1" placeholder="e.g. 50"></div>
     <button class="btn btn-primary btn-block" id="btnConfirmInward" title="Add this stock to inventory">＋ Add Stock</button>
+  </div>
+</div>
+
+<!-- MODAL: Mark item inactive -->
+<div class="modal-overlay" id="modal-item-inactive">
+  <div class="modal-box">
+    <div class="modal-head"><h3>Mark Item Inactive</h3><button class="modal-close" data-modal="modal-item-inactive" title="Close">✕</button></div>
+    <p class="muted small" id="itemInactiveInfo"></p>
+    <div class="field"><label>Reason for making it inactive *</label><input type="text" id="itemInactiveReason" placeholder="e.g. Discontinued by supplier" autocomplete="off"></div>
+    <p class="muted small">An inactive item can't be billed or restocked and is left out of low-stock alerts. Past bills and reports are not affected. You can reactivate it any time from Items → Inactive.</p>
+    <button class="btn btn-danger btn-block" id="btnConfirmItemInactive" title="Mark this item inactive">Mark as Inactive</button>
   </div>
 </div>
 
@@ -1097,23 +1116,36 @@ function iconPlaceholder(category){
   const letter = (category||'?').trim().charAt(0).toUpperCase() || '?';
   return `<div class="icon-fallback">${letter}</div>`;
 }
+function isActive(i){ return i.active !== false; }
 function itemCardHtml(i){
   const low = (i.stockQty??0) < (settings.lowStockThreshold ?? 5);
-  return `<div class="item-card" onclick="openEditItem('${i.id}')" title="Tap to edit ${escapeHtml(i.name)}">
+  const inactive = !isActive(i);
+  return `<div class="item-card${inactive?' item-inactive':''}" onclick="openEditItem('${i.id}')" title="Tap to edit ${escapeHtml(i.name)}">
     <div class="item-thumb">${i.imageUrl?`<img src="${i.imageUrl}">`:iconPlaceholder(i.category)}</div>
     <div class="item-name">${escapeHtml(i.name)}</div>
     <div class="item-cat muted">${escapeHtml(i.category||'—')}${i.subCategory?' › '+escapeHtml(i.subCategory):''}</div>
+    ${inactive ? `<div class="item-cat" style="color:var(--danger);margin-top:4px;">Reason: ${escapeHtml(i.inactiveReason||'—')}</div>` : ''}
     <div class="item-meta">
       <span class="price mono">₹${Number(i.mrpRate||0)}</span>
-      <span class="badge ${low?'badge-danger':'badge-neutral'}">${i.stockQty??0} left</span>
+      ${inactive ? `<span class="badge badge-danger">Inactive</span>` : `<span class="badge ${low?'badge-danger':'badge-neutral'}">${i.stockQty??0} left</span>`}
     </div>
   </div>`;
 }
+let itemFilter = 'active';
 function renderItems(){
   const q = ($('itemSearchInput').value||'').trim().toLowerCase();
-  const filtered = items.filter(i => !q || i.name.toLowerCase().includes(q) || (i.category||'').toLowerCase().includes(q));
-  $('itemsGrid').innerHTML = filtered.length ? filtered.map(itemCardHtml).join('') : `<p class="muted center" style="grid-column:1/-1;">No items yet. Tap + to add your first item.</p>`;
+  const filtered = items.filter(i => (itemFilter === 'active' ? isActive(i) : !isActive(i)) && (!q || i.name.toLowerCase().includes(q) || (i.category||'').toLowerCase().includes(q)));
+  const emptyMsg = itemFilter === 'inactive' ? 'No inactive items.' : 'No items yet. Tap + to add your first item.';
+  $('itemsGrid').innerHTML = filtered.length ? filtered.map(itemCardHtml).join('') : `<p class="muted center" style="grid-column:1/-1;">${emptyMsg}</p>`;
 }
+function setItemFilter(f){
+  itemFilter = f;
+  $('itemFilterActive').classList.toggle('active', f === 'active');
+  $('itemFilterInactive').classList.toggle('active', f === 'inactive');
+  renderItems();
+}
+$('itemFilterActive').onclick = () => setItemFilter('active');
+$('itemFilterInactive').onclick = () => setItemFilter('inactive');
 $('itemSearchInput').oninput = renderItems;
 $('fabAddItem').onclick = openAddItem;
 
@@ -1123,6 +1155,8 @@ function openAddItem(){
   $('itemForm').reset();
   $('itemModalTitle').textContent = 'Add Item';
   $('btnDeleteItem').classList.add('hidden');
+  $('btnToggleItemActive').classList.add('hidden');
+  $('itemInactiveNote').classList.add('hidden');
   $('itemImagePreview').innerHTML = '';
   $('itemNameError').classList.add('hidden');
   openModal('modal-item');
@@ -1139,10 +1173,49 @@ function openEditItem(id){
   $('itemStockQty').value = item.stockQty ?? 0;
   $('itemModalTitle').textContent = 'Edit Item';
   $('btnDeleteItem').classList.remove('hidden');
+  const inactive = !isActive(item);
+  $('btnToggleItemActive').classList.remove('hidden');
+  $('btnToggleItemActive').textContent = inactive ? 'Reactivate Item' : 'Mark as Inactive';
+  $('itemInactiveNote').textContent = inactive ? `Inactive — Reason: ${item.inactiveReason || '—'}` : '';
+  $('itemInactiveNote').classList.toggle('hidden', !inactive);
   $('itemImagePreview').innerHTML = item.imageUrl ? `<img src="${item.imageUrl}">` : '';
   $('itemNameError').classList.add('hidden');
   openModal('modal-item');
 }
+$('btnToggleItemActive').onclick = async () => {
+  if(currentRole !== 'admin'){ toast('Only Admin can change item status'); return; }
+  const item = items.find(i=>i.id===editingItemId); if(!item) return;
+  if(isActive(item)){
+    $('itemInactiveInfo').textContent = `${item.name} · ${item.stockQty??0} in stock`;
+    $('itemInactiveReason').value = '';
+    openModal('modal-item-inactive');
+    return;
+  }
+  if(!confirm(`Reactivate "${item.name}"? It will be available for billing again.`)) return;
+  try{
+    await withTimeout(db.collection('items').doc(item.id).update({
+      active: true, inactiveReason: '', reactivatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }), 15000, 'Save');
+    toast('Item reactivated');
+    closeModal('modal-item');
+  } catch(err){ console.error(err); toast(err.message || 'Failed to reactivate item'); }
+};
+$('btnConfirmItemInactive').onclick = async () => {
+  if(currentRole !== 'admin'){ toast('Only Admin can change item status'); return; }
+  const item = items.find(i=>i.id===editingItemId); if(!item) return;
+  const reason = $('itemInactiveReason').value.trim();
+  if(!reason){ toast('Please enter a reason'); return; }
+  const btn = $('btnConfirmItemInactive'); btn.disabled = true; btn.textContent = 'Saving…';
+  try{
+    await withTimeout(db.collection('items').doc(item.id).update({
+      active: false, inactiveReason: reason, inactiveAt: firebase.firestore.FieldValue.serverTimestamp()
+    }), 15000, 'Save');
+    toast('Item marked inactive');
+    closeModal('modal-item-inactive');
+    closeModal('modal-item');
+  } catch(err){ console.error(err); toast(err.message || 'Failed to update item'); }
+  btn.disabled = false; btn.textContent = 'Mark as Inactive';
+};
 $('itemName').addEventListener('input', () => { $('itemNameError').classList.add('hidden'); });
 $('itemForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -1157,7 +1230,7 @@ $('itemForm').onsubmit = async (e) => {
   if(stockRate<0 || mrpRate<0 || stockQty<0){ toast('Values cannot be negative'); return; }
   const duplicate = items.find(i => i.id !== editingItemId && i.name.trim().toLowerCase() === name.toLowerCase());
   if(duplicate){
-    $('itemNameError').textContent = `Item already added: "${duplicate.name}"`;
+    $('itemNameError').textContent = `Item already added${isActive(duplicate) ? '' : ' (currently inactive — reactivate it from Items → Inactive)'}: "${duplicate.name}"`;
     $('itemNameError').classList.remove('hidden');
     return;
   }
@@ -1205,7 +1278,7 @@ $('btnDeleteItem').onclick = async () => {
 /* ================= BILL / CART ================= */
 function renderBillList(){
   const q = ($('billSearchInput').value||'').trim().toLowerCase();
-  const filtered = items.filter(i => !q || i.name.toLowerCase().includes(q) || (i.category||'').toLowerCase().includes(q));
+  const filtered = items.filter(i => isActive(i) && (!q || i.name.toLowerCase().includes(q) || (i.category||'').toLowerCase().includes(q)));
   $('billItemsList').innerHTML = filtered.length ? filtered.map(i=>`
     <div class="bill-item-row" onclick="addToCartById('${i.id}')" title="Tap to add ${escapeHtml(i.name)} to the bill">
       <div class="item-thumb small">${i.imageUrl?`<img src="${i.imageUrl}">`:iconPlaceholder(i.category)}</div>
@@ -1217,13 +1290,18 @@ function renderBillList(){
     </div>`).join('') : `<p class="muted center">No items found. Add items from the Items tab.</p>`;
 }
 $('billSearchInput').oninput = renderBillList;
-function addToCartById(id){ const item = items.find(i=>i.id===id); if(item) addToCart(item); }
+function addToCartById(id){
+  const item = items.find(i=>i.id===id);
+  if(!item) return;
+  if(!isActive(item)){ toast('This item is inactive and can\'t be billed'); return; }
+  addToCart(item);
+}
 
 /* ================= INWARD STOCK ================= */
 let inwardSelectedItem = null;
 function renderInwardList(){
   const q = ($('inwardSearchInput').value||'').trim().toLowerCase();
-  const filtered = items.filter(i => !q || i.name.toLowerCase().includes(q) || (i.category||'').toLowerCase().includes(q));
+  const filtered = items.filter(i => isActive(i) && (!q || i.name.toLowerCase().includes(q) || (i.category||'').toLowerCase().includes(q)));
   $('inwardItemsList').innerHTML = filtered.length ? filtered.map(i=>`
     <div class="bill-item-row" onclick="openInwardModal('${i.id}')" title="Tap to add stock for ${escapeHtml(i.name)}">
       <div class="item-thumb small">${i.imageUrl?`<img src="${i.imageUrl}">`:iconPlaceholder(i.category)}</div>
@@ -1689,7 +1767,7 @@ $('btnGenerateInvoice').onclick = async () => {
 /* ================= DASHBOARD ================= */
 function renderDashboard(){
   const threshold = settings.lowStockThreshold ?? 5;
-  const low = items.filter(i => (i.stockQty??0) < threshold);
+  const low = items.filter(i => isActive(i) && (i.stockQty??0) < threshold);
   $('lowStockList').innerHTML = low.length ? low.map(i=>`
     <div class="lowstock-row"><span>${escapeHtml(i.name)}</span><span class="badge badge-danger">${i.stockQty??0} left</span></div>
   `).join('') : `<p class="muted">All items are well stocked.</p>`;
